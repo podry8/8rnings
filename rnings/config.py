@@ -1,0 +1,33 @@
+import os
+from dataclasses import dataclass
+
+from dotenv import load_dotenv
+
+
+@dataclass(frozen=True)
+class Config:
+    db_path: str = "data/8rnings.db"
+    finnhub_key: str = ""
+    alpaca_key_id: str = ""
+    alpaca_secret: str = ""
+    # Liquidity filter
+    min_price: float = 5.0
+    min_dollar_volume: float = 20_000_000.0
+    volume_sessions: int = 20
+    # How far ahead each kind of snapshot looks, in calendar days
+    calendar_days: int = 100
+    options_days: int = 14
+    # Minutes before the close of the entry session
+    snapshot_lead_min: int = 40
+    cutoff_lead_min: int = 15
+
+
+def load() -> Config:
+    load_dotenv()
+    env = os.environ
+    return Config(
+        db_path=env.get("RNINGS_DB", Config.db_path),
+        finnhub_key=env.get("FINNHUB_API_KEY", ""),
+        alpaca_key_id=env.get("ALPACA_KEY_ID", ""),
+        alpaca_secret=env.get("ALPACA_SECRET_KEY", ""),
+    )
