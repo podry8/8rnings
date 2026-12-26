@@ -7,8 +7,12 @@ from pathlib import Path
 from .clock import to_db
 
 # Rows in these tables can be added but never changed or removed.
-APPEND_ONLY = ["fetches", "earnings_events", "calendar_snapshots", "daily_bars", "quote_snapshots",
-               "option_snapshots", "model_versions", "predictions", "prediction_skips", "outcomes", "job_runs"]
+# Grouped by the migration that creates them.
+APPEND_ONLY = {
+    1: ["fetches", "earnings_events", "calendar_snapshots", "daily_bars", "quote_snapshots", "option_snapshots",
+        "model_versions", "predictions", "prediction_skips", "outcomes", "job_runs"],
+    2: ["histories", "past_reports", "quarter_results", "quarter_revenue", "valuation_points", "news_items", "guidance"],
+}
 # INSERT OR REPLACE deletes the old row without firing its delete trigger,
 # so rows that must stay put also refuse a second insert under the same key.
 KEYS = {
@@ -18,9 +22,9 @@ KEYS = {
 }
 
 
-def _lock_sql() -> str:
+def _lock_sql(migration: int) -> str:
     out = []
-    for t in APPEND_ONLY:
+    for t in APPEND_ONLY.get(migration, []):
         for op in ("UPDATE", "DELETE"):
             out.append(f"CREATE TRIGGER {t}_no_{op.lower()} BEFORE {op} ON {t} "
                        f"BEGIN SELECT RAISE(ABORT, '{t} is locked: rows cannot be changed or deleted'); END;")
@@ -29,7 +33,7 @@ def _lock_sql() -> str:
             dup += " OR (" + " AND ".join(f"{k} = NEW.{k}" for k in KEYS[t]) + ")"
         if t == "predictions":
             dup += " OR row_hash = NEW.row_hash"
-        if t in KEYS or t in ("fetches", "calendar_snapshots", "daily_bars", "quote_snapshots", "option_snapshots"):
+        if t not in ("earnings_events", "prediction_skips", "job_runs"):
             out.append(f"CREATE TRIGGER {t}_no_replace BEFORE INSERT ON {t} "
                        f"WHEN EXISTS (SELECT 1 FROM {t} WHERE {dup}) "
                        f"BEGIN SELECT RAISE(ABORT, '{t} is locked: row already exists'); END;")
@@ -52,9 +56,7 @@ def migrate(conn: sqlite3.Connection) -> None:
         number = int(f.name.split("_")[0])
         if conn.execute("PRAGMA user_version").fetchone()[0] >= number:
             continue
-        sql = f.read_text()
-        if number == 1:
-            sql += "\n" + _lock_sql()
+        sql = f.read_text() + "\n" + _lock_sql(number)
         conn.executescript(f"BEGIN IMMEDIATE;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;")
 
 

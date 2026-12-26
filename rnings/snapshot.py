@@ -1,11 +1,14 @@
 """Daily snapshot: calendar and estimates, prices, then options. A source that
 fails is recorded as failed; the rest carries on and nothing is filled in."""
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from . import asof, options
-from .clock import NEW_YORK, is_session, previous_session, session_close, session_open, sessions_for, to_db, utcnow
+from .clock import (NEW_YORK, Sessions, is_session, previous_session, session_close, session_open, sessions_for,
+                    to_db, utcnow)
 from .config import Config
 from .db import add_fetch, event_id, insert, transaction
+from .fundamentals import SECTOR_FUNDS
 from .sources import ALPACA_BARS, ALPACA_OPTIONS, ALPACA_QUOTE, FINNHUB, SourceError
 
 
@@ -37,26 +40,18 @@ def run(conn, cfg: Config, finnhub, alpaca, now=utcnow) -> dict:
             counts["reports"] += len(rows)
         day = end + timedelta(days=1)
 
-    # 2. Reports close enough to need prices and options, the most urgent first
-    horizon = session + timedelta(days=cfg.options_days)
-    near = []
-    for row in asof.latest_calendar(conn, now()):
-        report = date.fromisoformat(row["report_date"])
-        if not session <= report <= horizon + timedelta(days=5) or row["already_reported"]:
-            continue
-        s = sessions_for(report, row["timing"])
-        if s and session <= s.entry and report <= horizon:
-            near.append((s.entry, row["ticker"], row["event_id"], s))
-    near.sort(key=lambda x: x[:3])
-    tickers = list(dict.fromkeys(t for _, t, _, _ in near))
+    # 2. Prices for the sector funds and for reports close enough to matter, the most urgent first
+    near = near_reports(conn, cfg, session, now())
+    tickers = SECTOR_FUNDS + list(dict.fromkeys(n.ticker for n in near))
 
+    counts["bars"] = update_bars(conn, cfg, alpaca, tickers, session, now, errors)
     for i in range(0, len(tickers), 200):
-        _bars(conn, alpaca, tickers[i:i + 200], session, now, errors, counts)
         _quotes(conn, alpaca, tickers[i:i + 200], session, now, errors, counts)
 
     # 3. Options, only for stocks that pass the price and volume part of the filter
-    for _, ticker, event, s in near:
-        if price_volume_problem(conn, cfg, ticker, now()):
+    for n in near:
+        ticker, s = n.ticker, n.sessions
+        if price_volume_problem(conn, cfg, ticker, now(), session):
             continue
         q = asof.quote(conn, ticker, now(), session)
         if q is None or q["price"] is None:
@@ -69,7 +64,7 @@ def run(conn, cfg: Config, finnhub, alpaca, now=utcnow) -> dict:
             continue
         m = options.implied_move(chain, q["price"], s.reaction, session_open(session))
         with transaction(conn):
-            insert(conn, "option_snapshots", event_id=event, reaction_session=s.reaction.isoformat(),
+            insert(conn, "option_snapshots", event_id=n.event_id, reaction_session=s.reaction.isoformat(),
                    fetch_id=add_fetch(conn, ALPACA_OPTIONS, request, now()), has_options=int(m.has_options),
                    spot=q["price"], expiry=m.expiry and m.expiry.isoformat(), strike=m.strike,
                    call_bid=m.call and m.call.bid, call_ask=m.call and m.call.ask,
@@ -86,9 +81,30 @@ def run(conn, cfg: Config, finnhub, alpaca, now=utcnow) -> dict:
     return {"status": status, "detail": detail}
 
 
-def price_volume_problem(conn, cfg: Config, ticker: str, at: datetime) -> str | None:
+@dataclass(frozen=True)
+class Near:
+    entry: date
+    ticker: str
+    event_id: int
+    sessions: Sessions
+
+
+def near_reports(conn, cfg: Config, session: date, at: datetime) -> list[Near]:
+    """Reports in the next days whose entry close is still ahead, soonest first."""
+    horizon = (session + timedelta(days=cfg.options_days)).isoformat()
+    out = []
+    for row in asof.latest_calendar(conn, at):
+        if not session.isoformat() <= row["report_date"] <= horizon or row["already_reported"]:
+            continue
+        s = sessions_for(date.fromisoformat(row["report_date"]), row["timing"])
+        if s and session <= s.entry:
+            out.append(Near(s.entry, row["ticker"], row["event_id"], s))
+    return sorted(out, key=lambda n: (n.entry, n.ticker, n.event_id))
+
+
+def price_volume_problem(conn, cfg: Config, ticker: str, at: datetime, session: date) -> str | None:
     """Why a stock fails the price and volume filter. Missing data is a failure, not a pass."""
-    volume, last = asof.dollar_volume(conn, ticker, at, cfg.volume_sessions)
+    volume, last = asof.dollar_volume(conn, ticker, at, session, cfg.volume_sessions)
     if last is None:
         return "price_missing"
     if last["close"] <= cfg.min_price:
@@ -105,23 +121,30 @@ def _failed(conn, source, request, at, error, errors):
     errors.append(f"{source} {request[:60]}: {error}")
 
 
-def _bars(conn, alpaca, tickers, session, now, errors, counts):
+def update_bars(conn, cfg: Config, alpaca, tickers: list[str], session: date, now, errors: list[str]) -> int:
+    counts = {"bars": 0}
+    for i in range(0, len(tickers), 200):
+        _bars(conn, cfg, alpaca, tickers[i:i + 200], session, now, errors, counts)
+    return counts["bars"]
+
+
+def _bars(conn, cfg, alpaca, tickers, session, now, errors, counts):
     # Stops at yesterday: today's bar is not finished yet.
-    start, end = session - timedelta(days=45), previous_session(session)
+    start, end = session - timedelta(days=cfg.price_days), previous_session(session)
     request = f"daily bars {start}..{end} for {len(tickers)} tickers from {tickers[0]}"
     try:
         found = alpaca.bars(tickers, start, end)
     except SourceError as e:
         if len(tickers) > 1 and str(e) == "HTTP 400":  # one bad ticker spoils the whole batch
             for half in (tickers[:len(tickers) // 2], tickers[len(tickers) // 2:]):
-                _bars(conn, alpaca, half, session, now, errors, counts)
+                _bars(conn, cfg, alpaca, half, session, now, errors, counts)
             return
         return _failed(conn, ALPACA_BARS, request, now(), e, errors)
     with transaction(conn):
         at = now()
         fetch = add_fetch(conn, ALPACA_BARS, request, at)
         known = {(t, r["session"]): tuple(r[k] for k in ("open", "high", "low", "close", "volume"))
-                 for t in tickers for r in asof.bars(conn, t, at, 60)}
+                 for t in tickers for r in asof.bars(conn, t, at, cfg.price_days)}
         for b in found:
             values = (b.open, b.high, b.low, b.close, b.volume)
             if known.get((b.ticker, b.session.isoformat())) == values:

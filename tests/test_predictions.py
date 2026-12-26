@@ -50,7 +50,8 @@ def test_data_fetched_after_the_cutoff_is_ignored(conn, cfg):
     assert inputs["last_price"]["value"] == 100.0
     assert inputs["previous_close"]["value"] == 100.0
     assert inputs["implied_move"]["value"] == pytest.approx(0.06)
-    assert all(i["fetched_at"] <= row["cutoff_at"] and i["available_at"] <= row["cutoff_at"] for i in inputs.values())
+    assert all(i["fetched_at"] <= row["cutoff_at"] and i["available_at"] <= row["cutoff_at"]
+               for i in inputs.values() if i["value"] is not None)
 
 
 def test_a_correction_before_the_cutoff_is_used(conn, cfg):
@@ -182,12 +183,14 @@ def test_an_older_close_is_not_passed_off_as_yesterdays(conn, cfg):
 def test_failed_sources_are_recorded_and_nothing_is_invented(conn, cfg):
     result = snapshot.run(conn, cfg, Broken(), Broken(), Clock(utc(20, 20)))
     assert result["status"] == "failed"
-    assert conn.execute("SELECT COUNT(*) FROM fetches WHERE error = 'HTTP 503'").fetchone()[0] == 15
+    assert conn.execute("SELECT COUNT(*) FROM fetches WHERE error = 'HTTP 503'").fetchone()[0] == 17
     assert conn.execute("SELECT COUNT(*) FROM calendar_snapshots").fetchone()[0] == 0
 
 
 def test_schedule_follows_the_real_close(conn, cfg):
-    assert due(conn, cfg, utc(20, 19)) == []
+    assert due(conn, cfg, utc(16, 59)) == []
+    assert due(conn, cfg, utc(17)) == ["history"]
+    assert due(conn, cfg, utc(20, 19)) == ["history"]
     assert due(conn, cfg, utc(20, 20)) == ["snapshot"]
     assert due(conn, cfg, utc(20, 45)) == ["lock"]
     assert due(conn, cfg, utc(17, 20, date(2026, 12, 24))) == ["snapshot"]

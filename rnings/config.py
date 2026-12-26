@@ -10,6 +10,7 @@ class Config:
     finnhub_key: str = ""
     alpaca_key_id: str = ""
     alpaca_secret: str = ""
+    sec_contact: str = ""  # optional, sent to SEC only
     # Liquidity filter
     min_price: float = 5.0
     min_dollar_volume: float = 20_000_000.0
@@ -17,7 +18,10 @@ class Config:
     # How far ahead each kind of snapshot looks, in calendar days
     calendar_days: int = 100
     options_days: int = 14
+    price_days: int = 130  # daily prices kept current, enough to reach the last report
+    history_max_age_days: int = 7
     # Minutes before the close of the entry session
+    history_lead_min: int = 240
     snapshot_lead_min: int = 40
     cutoff_lead_min: int = 15
 
@@ -30,4 +34,5 @@ def load() -> Config:
         finnhub_key=env.get("FINNHUB_API_KEY", ""),
         alpaca_key_id=env.get("ALPACA_KEY_ID", ""),
         alpaca_secret=env.get("ALPACA_SECRET_KEY", ""),
+        sec_contact=env.get("SEC_CONTACT", ""),
     )

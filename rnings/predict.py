@@ -2,12 +2,13 @@
 the filter. Reports without a prediction are listed with the reason."""
 import hashlib
 import json
-from datetime import date, datetime
+from datetime import date
 
 from . import asof
 from .clock import NEW_YORK, cutoff, is_session, session_close, session_open, sessions_for, to_db, utcnow
 from .config import Config
 from .db import insert, transaction
+from .questions import Answers
 from .snapshot import price_volume_problem
 
 MIN_RESULTS = 200
@@ -16,35 +17,14 @@ HASHED = ["event_id", "model_version_id", "report_date", "timing", "entry_sessio
           "inputs_json", "prev_hash"]
 
 
-def _input(row, column: str, available_at: str | None = None, value=None, reason: str | None = None) -> dict:
-    if row is None:
-        return {"value": None, "missing_reason": reason or "not_collected"}
-    v = value if value is not None else row[column] if column in row.keys() else None
-    out = {"value": v, "source": row["source"], "fetched_at": row["fetched_at"],
-           "available_at": available_at or row["fetched_at"]}
-    if v is None:
-        own = row["missing_reason"] if "missing_reason" in row.keys() else None
-        out["missing_reason"] = reason or own or "not_provided_by_source"
-    return out
-
-
-def build_inputs(conn, cfg: Config, calendar_row, at: datetime, session: date) -> dict:
-    """Everything known at `at`, each value with its source and times."""
-    ticker, event = calendar_row["ticker"], calendar_row["event_id"]
-    volume, bar = asof.dollar_volume(conn, ticker, at, cfg.volume_sessions)
-    bar_at = bar["available_at"] if bar else None
-    return {
-        "eps_estimate": _input(calendar_row, "eps_estimate"),
-        "revenue_estimate": _input(calendar_row, "revenue_estimate"),
-        "last_price": _input(asof.quote(conn, ticker, at, session), "price"),
-        "previous_close": _input(bar, "close", bar_at),
-        "average_dollar_volume": _input(bar, "", bar_at, volume, None if volume else "too_few_sessions"),
-        "implied_move": _input(asof.option(conn, event, at, session), "implied_move"),
-    }
-
-
 def _hash(row: dict) -> str:
     return hashlib.sha256(json.dumps([row[k] for k in HASHED], separators=(",", ":")).encode()).hexdigest()
+
+
+def up_share(conn, at) -> tuple[float | None, int]:
+    """The probability until a trained model is approved, and the number of results behind it."""
+    n, up, _ = asof.known_gaps(conn, at)
+    return (up / n if n else None), n
 
 
 def lock(conn, cfg: Config, now=utcnow) -> dict:
@@ -56,8 +36,7 @@ def lock(conn, cfg: Config, now=utcnow) -> dict:
     if started < at:
         return {"status": "skipped", "detail": "the cutoff has not been reached"}
     model = conn.execute("SELECT * FROM model_versions WHERE kind = 'up_share' ORDER BY id DESC LIMIT 1").fetchone()
-    n, up, _ = asof.known_gaps(conn, at)
-    probability = up / n if n else None
+    probability, n = up_share(conn, at)
     locked, skipped = 0, 0
 
     for row in asof.latest_calendar(conn, at):
@@ -90,7 +69,7 @@ def lock(conn, cfg: Config, now=utcnow) -> dict:
                 "locked_at": to_db(moment), "probability": probability,
                 "missing_reason": None if n else "no_known_results_yet", "known_results": n,
                 "experimental": int(n < MIN_RESULTS),
-                "inputs_json": json.dumps(build_inputs(conn, cfg, row, at, session), sort_keys=True),
+                "inputs_json": json.dumps(Answers(conn, cfg, row, at, session).inputs(), sort_keys=True),
                 "prev_hash": previous["row_hash"] if previous else "",
             }
             insert(conn, "predictions", **record, row_hash=_hash(record))
@@ -109,7 +88,7 @@ def _skip_reason(conn, cfg, row, s, at, close, moment, session) -> str | None:
         return "already_reported"
     if s is None:
         return "report_time_unknown" if row["timing"] == "unknown" else "reports_during_trading"
-    problem = price_volume_problem(conn, cfg, row["ticker"], at)
+    problem = price_volume_problem(conn, cfg, row["ticker"], at, session)
     if problem:
         return problem
     option = asof.option(conn, row["event_id"], at, session)

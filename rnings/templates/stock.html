@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ ticker }} · 8rnings</title>
+{% include "style.html" %}</head><body>
+{% macro fact(label, c, kind="pct", note=none) %}<div class="fact"><span>{{ label }}</span>
+{% if c.value is none %}<b class="missing">missing</b><small>{{ c.missing_reason|words }}</small>
+{% else %}<b>{{ c.value|show(kind) }}</b>{% if note %}<small>{{ note }}</small>{% endif %}<small>{{ c.source|replace("+", " + ") }} · {{ c.fetched_at|prague }}</small>{% endif %}</div>{% endmacro %}
+{% if banner %}<div class="banner">{{ banner }}</div>{% endif %}
+<p><a href="/">All stocks</a></p>
+<div class="top"><h1>{{ ticker }}</h1><p>All times are Prague time.</p></div>
+{% if error %}<div class="banner">{{ error }}</div>{% endif %}
+{% if not a %}<p>No upcoming report has been collected for {{ ticker }}.</p>{% else %}
+<p>Reports {{ a.row.report_date }}, {{ {"bmo":"before the open","amc":"after the close","dmh":"during trading","unknown":"time missing"}[a.row.timing] }}.
+{% if locked %}Prediction locked {{ locked.locked_at|prague }}; this page shows what was known then.
+{% elif locks_at %}Prediction locks {{ locks_at|prague }}.{% else %}No prediction is possible without a report time.{% endif %}</p>
+
+<div class="facts">
+<div class="fact"><span>Chance the stock opens higher</span>{% if probability is none %}<b class="missing">missing</b><small>no known results yet</small>{% else %}<b>{{ probability|show("share") }}</b><small>historical share of up gaps, n={{ known }}</small>{% endif %}{% if experimental %}<small class="missing">experimental: fewer than 200 results</small>{% endif %}</div>
+<div class="fact"><span>Data completeness</span><b>{{ have }} of {{ total }}</b><small>model inputs available</small></div>
+</div>
+
+<section><h2>1. Last quarter against estimates</h2><div class="facts">
+{{ fact("EPS", a.q1.eps_surprise, note=a.q1.eps_actual.value|show("eps") ~ " against " ~ a.q1.eps_estimate.value|show("eps")) }}
+{{ fact("Revenue", a.q1.revenue_surprise, note=a.q1.revenue_actual.value|show("money") ~ " against " ~ a.q1.revenue_estimate.value|show("money")) }}
+{{ fact("EPS guidance", a.q1.eps_guidance, note="midpoint against consensus") }}
+{{ fact("Revenue guidance", a.q1.revenue_guidance, note="midpoint against consensus") }}
+</div></section>
+
+<section><h2>2. Last earnings day{% if a.last_report %}: {{ a.last_report.report_date }}{% endif %}</h2><div class="facts">
+{{ fact("Opening gap", a.q2.gap) }}{{ fact("Close to close", a.q2.close_to_close) }}
+{{ fact("Options-implied move", a.q2.implied_move, "plusminus") }}
+{{ fact("Gap / implied move", a.q2.gap_vs_implied, "times") }}{{ fact("Close to close / implied move", a.q2.close_vs_implied, "times") }}
+</div></section>
+
+<section><h2>3. During the quarter</h2><div class="facts">
+{{ fact("Return since last report", a.q3.stock_return) }}
+{{ fact("Sector" ~ (" (" ~ a.sector ~ ")" if a.sector else ""), a.q3.sector_return) }}
+{{ fact("Return against sector", a.q3.return_vs_sector, "points") }}
+{{ fact("EPS estimate revision", a.q3.eps_revision, note="since " ~ a.q3.eps_revision.since|prague if a.q3.eps_revision.since) }}
+{{ fact("Revenue estimate revision", a.q3.revenue_revision, note="since " ~ a.q3.revenue_revision.since|prague if a.q3.revenue_revision.since) }}
+{{ fact("EPS guidance change", a.q3.eps_guidance_change) }}{{ fact("Revenue guidance change", a.q3.revenue_guidance_change) }}
+</div>
+<h3>News</h3>{% if a.news %}<ul>{% for n in a.news %}<li>{% if n.url.startswith("https://") %}<a href="{{ n.url }}" rel="noopener noreferrer" target="_blank">{{ n.headline }}</a>{% else %}{{ n.headline }}{% endif %} <small>{{ n.publisher }} · {{ n.published_at|prague }}</small></li>{% endfor %}</ul>{% else %}<p class="missing">missing: no headlines collected</p>{% endif %}</section>
+
+<section><h2>4. Now</h2><div class="facts">
+{{ fact("Consensus EPS", a.q4.eps_estimate, "eps") }}{{ fact("Consensus revenue", a.q4.revenue_estimate, "money") }}
+{{ fact("Options-implied move", a.q4.implied_move, "plusminus") }}</div></section>
+
+<section><h2>5. Stronger or weaker?</h2><p>Three separate signals. Growth is year on year.</p>
+{% for m, name in [("eps", "EPS"), ("revenue", "Revenue")] %}<h3>{{ name }} growth</h3><div class="facts">
+{{ fact("Expected this quarter", a.q5[m ~ "_expected_growth"]) }}{{ fact("Actual last quarter", a.q5[m ~ "_last_growth"]) }}
+{{ fact("Change", a.q5[m ~ "_growth_change"], "points") }}</div>{% endfor %}
+<h3>Estimate revisions</h3><div class="facts">{{ fact("EPS", a.q5.eps_revision) }}{{ fact("Revenue", a.q5.revenue_revision) }}</div></section>
+
+<section><h2>6. Priced in?</h2><div class="facts">
+{{ fact("Price against sector", a.q6.return_vs_sector, "points") }}{{ fact("EPS estimate revision", a.q6.eps_revision) }}
+{{ fact("Price / earnings", a.q6.pe, "times", "own median " ~ a.valuation.median|show("times") if a.valuation.median) }}
+{{ fact("Cheaper in the past", a.q6.pe_percentile, "share", "of " ~ a.valuation.months ~ " month-ends") }}</div>
+{% if a.priced_in_note %}<p>{{ a.priced_in_note }}</p>{% endif %}</section>
+
+<section><h2>7. Past reactions</h2>
+<p>Opened higher: {{ a.q7_summary.up_share.value|show("share") }} (n={{ a.q7_summary.gap_count }}). Beat EPS estimates: {{ a.q7_summary.beat_share.value|show("share") }} (n={{ a.q7_summary.beat_count }}).</p>
+<div class="scroll"><table><tr><th>Report</th><th>Time</th><th>EPS</th><th>Opening gap</th><th>Direction</th><th>Close to close</th></tr>
+{% for r in a.q7 %}<tr><td>{{ r.report_date }}</td><td>{{ {"bmo":"before open","amc":"after close","dmh":"during trading","unknown":"missing"}[r.timing] }} ({{ r.time_source }})</td>
+<td>{% if r.eps is none %}<span class="missing">missing</span>{% else %}{{ {1:"beat",0:"in line",-1:"miss"}[r.eps] }}{% endif %}</td>
+{% if r.gap is none %}<td colspan="3" class="missing">missing: {{ r.missing_reason|words }}</td>{% else %}<td>{{ r.gap|show("pct") }}</td><td>{{ "up" if r.gap > 0 else "down" if r.gap < 0 else "flat" }}</td><td>{{ r.close_to_close|show("pct") }}</td>{% endif %}</tr>
+{% else %}<tr><td colspan="6">No past reports collected.</td></tr>{% endfor %}</table></div></section>
+{% endif %}
+
+<section><h2>Guidance</h2><p>Entered by hand and dated when you save it, so it counts only for predictions locked later. To correct one, enter it again.</p>
+<form method="post" action="/stock/{{ ticker }}/guidance">
+<label>Given on<input type="date" name="given_on" required></label>
+<label>Figure<select name="metric"><option value="eps">EPS ($)</option><option value="revenue">Revenue ($M)</option></select></label>
+<label>For period<input name="period" placeholder="Q1 2027" required maxlength="20"></label>
+<label>Low<input name="low" inputmode="decimal" required></label><label>High<input name="high" inputmode="decimal" required></label>
+<label>Consensus then<input name="consensus" inputmode="decimal" placeholder="optional"></label><button>Save</button></form>
+{% if guidance %}<div class="scroll" style="margin-top:12px"><table><tr><th>Given on</th><th>Figure</th><th>Period</th><th>Low</th><th>High</th><th>Consensus</th><th>Entered</th></tr>
+{% for g in guidance %}{% set k = "eps" if g.metric == "eps" else "money" %}<tr><td>{{ g.given_on }}</td><td>{{ "EPS" if g.metric == "eps" else "Revenue" }}</td><td>{{ g.period }}</td><td>{{ g.low|show(k) }}</td><td>{{ g.high|show(k) }}</td><td>{{ g.consensus|show(k) }}</td><td>{{ g.fetched_at|prague }}</td></tr>{% endfor %}</table></div>{% endif %}</section>
+</body></html>

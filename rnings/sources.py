@@ -13,6 +13,9 @@ FINNHUB = "finnhub"
 ALPACA_BARS = "alpaca:sip:split-adjusted"
 ALPACA_QUOTE = "alpaca:delayed_sip"
 ALPACA_OPTIONS = "alpaca:indicative"
+ALPACA_NEWS = "alpaca:news"
+SEC = "sec"
+MANUAL = "manual"
 
 
 class SourceError(Exception):
@@ -71,6 +74,19 @@ class CalendarRow:
     already_reported: bool
 
 
+@dataclass(frozen=True)
+class QuarterResult:
+    year: int
+    quarter: int
+    report_date: date | None
+    timing: str
+    period_end: date | None
+    eps_actual: float | None
+    eps_estimate: float | None
+    revenue_actual: float | None = None
+    revenue_estimate: float | None = None
+
+
 class Finnhub:
     CAP = 1500  # a reply this long may have been cut off
 
@@ -98,6 +114,30 @@ class Finnhub:
                 _num(r.get("epsEstimate")), _num(r.get("revenueEstimate")),
                 _num(r.get("epsActual")) is not None or _num(r.get("revenueActual")) is not None))
         return rows
+
+
+    def past_results(self, ticker: str, start: date, end: date) -> list[QuarterResult]:
+        """Past quarters from the calendar, plus any quarter only the surprises list has."""
+        out = {}
+        data = self.http.get("/stock/earnings", {"symbol": ticker})
+        for r in data if isinstance(data, list) else []:
+            if r.get("year") and r.get("quarter") and _num(r.get("actual")) is not None:
+                out[r["year"], r["quarter"]] = QuarterResult(
+                    int(r["year"]), int(r["quarter"]), None, "unknown",
+                    date.fromisoformat(r["period"]) if r.get("period") else None,
+                    _num(r.get("actual")), _num(r.get("estimate")))
+        data = self.http.get("/calendar/earnings", {"symbol": ticker, "from": start.isoformat(), "to": end.isoformat()})
+        for r in data.get("earningsCalendar") or []:
+            if not (r.get("date") and r.get("year") and r.get("quarter")) or _num(r.get("epsActual")) is None:
+                continue
+            key = r["year"], r["quarter"]
+            hour = r.get("hour") or ""
+            out[key] = QuarterResult(
+                int(r["year"]), int(r["quarter"]), date.fromisoformat(r["date"]),
+                hour if hour in ("bmo", "amc", "dmh") else "unknown", out[key].period_end if key in out else None,
+                _num(r.get("epsActual")), _num(r.get("epsEstimate")), _num(r.get("revenueActual")),
+                _num(r.get("revenueEstimate")))
+        return sorted(out.values(), key=lambda q: (q.year, q.quarter))
 
 
 @dataclass(frozen=True)
@@ -138,10 +178,10 @@ class Alpaca:
             if not token:
                 return
 
-    def bars(self, tickers: list[str], start: date, end: date) -> list[Bar]:
+    def bars(self, tickers: list[str], start: date, end: date, adjustment: str = "split") -> list[Bar]:
         out = []
         params = {"symbols": ",".join(tickers), "timeframe": "1Day", "start": start.isoformat(),
-                  "end": end.isoformat(), "adjustment": "split", "feed": "sip", "limit": 10000}
+                  "end": end.isoformat(), "adjustment": adjustment, "feed": "sip", "limit": 10000}
         for page in self._pages("/v2/stocks/bars", params):
             for ticker, bars in (page.get("bars") or {}).items():
                 # Daily bars are stamped midnight New York, so the UTC date is the session.
@@ -168,3 +208,77 @@ class Alpaca:
         return out
 
 
+
+    def news(self, ticker: str, start: datetime) -> list["News"]:
+        """The newest 50 headlines since `start`."""
+        data = self.http.get("/v1beta1/news", {"symbols": ticker, "start": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                               "limit": 50, "sort": "desc", "include_content": "false"})
+        return [News(str(n["id"]), n["headline"], n.get("source") or "", n.get("url") or "", _time(n["created_at"]))
+                for n in data.get("news") or []]
+
+
+@dataclass(frozen=True)
+class News:
+    id: str
+    headline: str
+    publisher: str
+    url: str
+    at: datetime
+
+
+@dataclass(frozen=True)
+class Filing:
+    form: str
+    period_end: date | None
+    accepted: datetime
+    items: str
+
+
+class Sec:
+    MAX_PAGES = 40  # large banks file thousands of notes, so two years can span many pages
+
+    def __init__(self, contact: str = "", transport=None, sleep=time.sleep):
+        agent = f"8rnings/0.2 {contact}".strip()
+        self.http = Http("https://data.sec.gov", {"User-Agent": agent}, 300, transport, sleep)
+        self._ciks: dict[str, int] = {}
+
+    def cik(self, ticker: str) -> int | None:
+        if not self._ciks:
+            data = self.http.get("https://www.sec.gov/files/company_tickers.json", {})
+            self._ciks = {r["ticker"]: int(r["cik_str"]) for r in data.values()}
+        return self._ciks.get(ticker.replace(".", "-"))
+
+    def filings(self, cik: int, since: date) -> tuple[str | None, list[Filing]]:
+        """(industry code, quarterly and annual reports and earnings releases since that day)"""
+        data = self.http.get(f"/submissions/CIK{cik:010d}.json", {})
+        out = self._filings(data["filings"]["recent"])
+        older = [f for f in data["filings"]["files"] if f["filingTo"] >= since.isoformat()]
+        for f in older[:self.MAX_PAGES]:
+            out += self._filings(self.http.get(f"/submissions/{f['name']}", {}))
+        return data.get("sic") or None, [f for f in out if f.accepted.date() >= since]
+
+    @staticmethod
+    def _filings(r: dict) -> list[Filing]:
+        out = []
+        for i, form in enumerate(r["form"]):
+            if form in ("10-Q", "10-K") or form == "8-K" and "2.02" in r["items"][i].split(","):
+                end = r["reportDate"][i]
+                out.append(Filing(form, date.fromisoformat(end) if end else None, _time(r["acceptanceDateTime"][i]),
+                                  r["items"][i]))
+        return out
+
+    def facts(self, cik: int) -> dict:
+        """US-GAAP figures from all filings: {concept: [{start, end, val, filed, ...}]}"""
+        data = self.http.get(f"/api/xbrl/companyfacts/CIK{cik:010d}.json", {})
+        out = {}
+        for concept in REVENUE_CONCEPTS + [EPS_CONCEPT]:
+            units = data.get("facts", {}).get("us-gaap", {}).get(concept, {}).get("units", {})
+            rows = units.get("USD/shares" if concept == EPS_CONCEPT else "USD")
+            if rows:
+                out[concept] = [r for r in rows if r.get("start")]
+        return out
+
+
+EPS_CONCEPT = "EarningsPerShareDiluted"
+REVENUE_CONCEPTS = ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "RevenuesNetOfInterestExpense",
+                    "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet"]

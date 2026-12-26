@@ -1,25 +1,16 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>8rnings</title>
-<style>
-:root{color-scheme:light dark;--line:light-dark(#d9dde3,#333a44);--muted:light-dark(#5b6472,#9aa4b2);--soft:light-dark(#f4f6f8,#1b2027);--warn:light-dark(#a34700,#ffb070)}
-body{font:15px/1.5 system-ui,sans-serif;max-width:1080px;margin:0 auto;padding:24px 16px 64px;background:light-dark(#fff,#12161b);color:light-dark(#171b21,#e8ebef)}
-h1{font-size:26px;margin:0}h2{font-size:18px;margin:32px 0 8px}p{margin:4px 0;color:var(--muted)}
-.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:6px}table{border-collapse:collapse;width:100%}
-th,td{text-align:left;padding:8px 12px;border-top:1px solid var(--line);vertical-align:top;white-space:nowrap}
-tr:first-child th{border-top:0;background:var(--soft);font-size:13px;color:var(--muted);font-weight:600}
-td.wrap{white-space:normal;min-width:240px}.missing{color:var(--warn)}
-.banner{border:1px solid var(--warn);color:var(--warn);padding:10px 14px;border-radius:6px;margin:0 0 20px;font-weight:600}
-summary{cursor:pointer}details div{color:var(--muted);font-size:13px}
-</style></head><body>
+{% include "style.html" %}</head><body>
 {% if banner %}<div class="banner">{{ banner }}</div>{% endif %}
 {% if broken %}<div class="banner">Locked predictions were altered outside the app: {{ broken|join(", ") }}</div>{% endif %}
-<h1>8rnings</h1><p>Data collection status. All times are Prague time.</p>
+<div class="top"><h1>8rnings</h1><form action="/stock"><label>Stock<input name="ticker" placeholder="AAPL" required></label><button>Open</button></form></div>
+{% if error %}<div class="banner">{{ error }}</div>{% endif %}<p>Data collection status. All times are Prague time.</p>
 {% macro num(v, spec="%.2f") %}{% if v is none %}<span class="missing">missing</span>{% else %}{{ spec|format(v) }}{% endif %}{% endmacro %}
 
 <h2>Locked predictions</h2>
 <div class="scroll"><table><tr><th>Stock</th><th>Report</th><th>Chance of gap up</th><th>Locked</th><th>Data</th></tr>
-{% for p in predictions %}<tr><td><b>{{ p.ticker }}</b></td>
+{% for p in predictions %}<tr><td><a href="/stock/{{ p.ticker }}"><b>{{ p.ticker }}</b></a></td>
 <td>{{ p.report_date }}, {{ "before open" if p.timing == "bmo" else "after close" }}</td>
 <td>{% if p.probability is none %}<span class="missing">missing: {{ p.missing_reason|words }}</span>{% else %}{{ "%.0f"|format(p.probability*100) }}% (n={{ p.known_results }}){% endif %}{% if p.experimental %} · experimental{% endif %}</td>
 <td>{{ p.locked_at|prague }}</td>
@@ -28,12 +19,12 @@ summary{cursor:pointer}details div{color:var(--muted);font-size:13px}
 
 <h2>Reports without a prediction</h2>
 <div class="scroll"><table><tr><th>Stock</th><th>Entry day</th><th>Reason</th></tr>
-{% for s in skips %}<tr><td><b>{{ s.ticker }}</b></td><td>{{ s.entry_session }}</td><td>{{ s.reason|words }}</td></tr>
+{% for s in skips %}<tr><td><a href="/stock/{{ s.ticker }}"><b>{{ s.ticker }}</b></a></td><td>{{ s.entry_session }}</td><td>{{ s.reason|words }}</td></tr>
 {% else %}<tr><td colspan="3">None.</td></tr>{% endfor %}</table></div>
 
 <h2>Upcoming reports</h2><p>Showing {{ upcoming|length }} of {{ upcoming_total }}.</p>
 <div class="scroll"><table><tr><th>Stock</th><th>Report</th><th>Time</th><th>EPS estimate</th><th>Revenue estimate ($M)</th><th>Prediction locks on</th><th>Fetched</th></tr>
-{% for r in upcoming %}<tr><td><b>{{ r.ticker }}</b></td><td>{{ r.report_date }}</td><td>{% if r.timing == "unknown" %}<span class="missing">missing</span>{% else %}{{ {"bmo":"before open","amc":"after close","dmh":"during trading"}[r.timing] }}{% endif %}</td>
+{% for r in upcoming %}<tr><td><a href="/stock/{{ r.ticker }}"><b>{{ r.ticker }}</b></a></td><td>{{ r.report_date }}</td><td>{% if r.timing == "unknown" %}<span class="missing">missing</span>{% else %}{{ {"bmo":"before open","amc":"after close","dmh":"during trading"}[r.timing] }}{% endif %}</td>
 <td>{{ num(r.eps_estimate) }}</td><td>{{ num(r.revenue_estimate / 1e6 if r.revenue_estimate is not none else none, "%.1f") }}</td>
 <td>{{ r.entry or "not possible" }}</td><td>{{ r.fetched_at|prague }}</td></tr>{% else %}<tr><td colspan="7">No reports collected yet.</td></tr>{% endfor %}</table></div>
 
