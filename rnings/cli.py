@@ -8,10 +8,11 @@ from .sources import Alpaca, Finnhub, Sec
 
 def main():
     p = argparse.ArgumentParser(prog="rnings")
-    p.add_argument("command", choices=["snapshot", "history", "lock", "run", "verify", "serve"],
+    p.add_argument("command", choices=["snapshot", "history", "lock", "run", "verify", "serve", "finder"],
                    help="snapshot: collect today's data; history: look up the past of stocks that report soon; lock: save predictions; run: do all of it every trading day; "
-                        "verify: check that locked predictions are untouched; serve: open the web page")
-    p.add_argument("ticker", nargs="?", help="history only: look up this one stock")
+                        "verify: check that locked predictions are untouched; serve: open the web page; finder: Stock Finder, see the second word")
+    p.add_argument("ticker", nargs="?", help="history: look up this one stock; finder: update (download), backtest, "
+                                              "predict (log today's list), score (check old predictions) or all")
     args = p.parse_args()
     command = args.command
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -22,6 +23,10 @@ def main():
 
         from .web import create_app
         return uvicorn.run(create_app(cfg), host="127.0.0.1", port=8000)
+    if command == "finder":
+        from .finder import run
+
+        return run.main(cfg, args.ticker or "all")
     conn = connect(cfg.db_path)
     if command == "lock":
         return print(predict.lock(conn, cfg))

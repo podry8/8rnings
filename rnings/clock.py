@@ -50,6 +50,11 @@ def previous_session(session: date) -> date:
     return _calendar().previous_session(pd.Timestamp(session)).date()
 
 
+def session_after(session: date, count: int) -> date:
+    """The trading day `count` sessions after this one."""
+    return _calendar().session_offset(pd.Timestamp(session), count).date()
+
+
 def session_open(session: date) -> datetime:
     return _calendar().session_open(pd.Timestamp(session)).to_pydatetime().astimezone(UTC)
 

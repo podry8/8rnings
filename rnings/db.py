@@ -12,6 +12,7 @@ APPEND_ONLY = {
     1: ["fetches", "earnings_events", "calendar_snapshots", "daily_bars", "quote_snapshots", "option_snapshots",
         "model_versions", "predictions", "prediction_skips", "outcomes", "job_runs"],
     2: ["histories", "past_reports", "quarter_results", "quarter_revenue", "valuation_points", "news_items", "guidance"],
+    3: ["finder_models", "finder_predictions", "finder_outcomes"],
 }
 # INSERT OR REPLACE deletes the old row without firing its delete trigger,
 # so rows that must stay put also refuse a second insert under the same key.
@@ -19,6 +20,8 @@ KEYS = {
     "predictions": ["event_id", "reaction_session", "model_version_id"],
     "outcomes": ["event_id", "kind"],
     "model_versions": ["name"],
+    "finder_predictions": ["ticker", "signal_session"],
+    "finder_outcomes": ["prediction_id"],
 }
 
 

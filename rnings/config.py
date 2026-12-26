@@ -24,6 +24,11 @@ class Config:
     history_lead_min: int = 240
     snapshot_lead_min: int = 40
     cutoff_lead_min: int = 15
+    # Stock Finder
+    finder_cache: str = "data/finder_cache.db"
+    finder_min_mcap: float = 1e9
+    finder_min_turnover: float = 20e6
+    finder_cost_bps: float = 10.0  # per side, of the amount traded
 
 
 def load() -> Config:
@@ -35,4 +40,8 @@ def load() -> Config:
         alpaca_key_id=env.get("ALPACA_KEY_ID", ""),
         alpaca_secret=env.get("ALPACA_SECRET_KEY", ""),
         sec_contact=env.get("SEC_CONTACT", ""),
+        finder_cache=env.get("FINDER_CACHE", Config.finder_cache),
+        finder_min_mcap=float(env.get("FINDER_MIN_MCAP") or Config.finder_min_mcap),
+        finder_min_turnover=float(env.get("FINDER_MIN_TURNOVER") or Config.finder_min_turnover),
+        finder_cost_bps=float(env.get("FINDER_COST_BPS") or Config.finder_cost_bps),
     )
