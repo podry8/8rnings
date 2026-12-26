@@ -45,7 +45,7 @@ def panel(market: Market, days: list[int]) -> pd.DataFrame:
 
 
 def fit(X: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, float]:
-    m = LogisticRegression(C=1.0, max_iter=1000).fit(X, y)
+    m = LogisticRegression(max_iter=1000).fit(X, y)
     return m.coef_[0], float(m.intercept_[0])
 
 

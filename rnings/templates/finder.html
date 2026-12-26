@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stock Finder</title>
+{% include "style.html" %}</head><body>
+{% macro pct(v, spec="%.0f") %}{% if v is none %}<span class="missing">missing</span>{% else %}{{ spec|format(v * 100) }}%{% endif %}{% endmacro %}
+{% macro signed(v) %}{% if v is none %}<span class="missing">missing</span>{% else %}{{ "%+.2f"|format(v * 100) }}%{% endif %}{% endmacro %}
+<div class="top"><h1>Stock Finder</h1><a href="/">8rnings home</a></div>
+<p>Chance that a US stock beats SPY over the next 20 trading days. Not investment advice.</p>
+{% set b = p.backtest %}
+{% if not b %}<div class="banner">No tested model yet. Run: rnings finder all</div>{% else %}
+{% if not b.edge %}<div class="banner">No proven edge. In the past test this model did not reliably beat a simple guess. Treat any % below as an experiment.</div>{% endif %}
+{% if p.late %}<div class="banner">This list is old: its starting day has closed. Run: rnings finder all</div>{% endif %}
+{% if p.session %}
+<p>Signals after the close of {{ p.session }}. Measured from the close of {{ p.entry }} to the close of {{ p.exit }}. Logged {{ p.logged_at|prague }} (Prague).</p>
+{% if not p.with_report_date %}<p class="missing">Next earnings dates are missing for every stock: no Finnhub data has been collected.</p>{% endif %}
+{% for side, title, verb in (("up", "Likely up", "beat"), ("down", "Likely down", "lag")) %}
+<h2>{{ title }}: top {{ p[side]|length }}</h2>
+{% set c = p.counts[side] %}
+{% if not p[side] %}<p>No stock qualifies today. Of {{ c.no_edge + c.not_enough_data + c.signal }} stocks leaning this way, {{ c.no_edge }} show no edge and {{ c.not_enough_data }} have not enough data.</p>
+{% else %}<div class="scroll"><table><tr><th>Stock</th><th>Chance to {{ verb }} SPY</th><th>Top reasons</th><th>Biggest risk</th><th>Next earnings</th><th>What would prove it wrong</th></tr>
+{% for r in p[side] %}<tr><td><b>{{ r.ticker }}</b><div class="small">{{ r.d.name }}</div></td>
+<td><b class="big">{{ pct(r.percent) }}</b><div class="small">Past hit rate: {{ pct(r.hit_rate) }}<br>{{ "{:,}".format(r.cases) }} cases on {{ r.case_days }} days<br>Data: {{ pct(r.completeness) }} complete</div></td>
+<td class="wrap"><ol>{% for x in r.d.reasons %}<li>{{ x }}</li>{% endfor %}</ol></td><td class="wrap">{{ r.d.risk }}</td>
+<td>{% if r.d.next_report %}{{ r.d.next_report }}{% else %}<span class="missing">missing</span>{% endif %}<div class="small">Last: {{ r.d.last_release or "missing" }}</div></td>
+<td class="wrap">{{ r.d.wrong }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% endfor %}
+<p>{{ "{:,}".format(p.total) }} stocks scored. Chances today run from {{ pct(p.range[0], "%.1f") }} to {{ pct(p.range[1], "%.1f") }}. Between 45% and 55% counts as no edge.</p>
+{% else %}<p>No list logged yet. Run: rnings finder predict</p>{% endif %}
+
+<h2>Past test, {{ b.first_test }} to {{ b.last_test }}</h2>
+<p>{{ "{:,}".format(b.cases) }} cases on {{ b.test_days }} days, all outside the training data. {{ pct(b.base_rate, "%.1f") }} of them beat SPY.</p>
+<div class="scroll"><table><tr><th>Average result per 20 days, after costs</th><th>This model</th><th>Simple rule: 6-month return only</th></tr>
+{% set q = b.portfolios %}
+<tr><td>Top tenth minus SPY</td><td>{{ signed(q.model_top_tenth.net) }} (t {{ "%.1f"|format(q.model_top_tenth.t_net or 0) }})</td><td>{{ signed(q.simple_top_tenth.net) }} (t {{ "%.1f"|format(q.simple_top_tenth.t_net or 0) }})</td></tr>
+<tr><td>Top tenth minus all stocks</td><td>{{ signed(q.model_top_vs_all.net) }} (t {{ "%.1f"|format(q.model_top_vs_all.t_net or 0) }})</td><td>{{ signed(q.simple_top_vs_all.net) }} (t {{ "%.1f"|format(q.simple_top_vs_all.t_net or 0) }})</td></tr>
+<tr><td>Betting against the bottom tenth</td><td>{{ signed(q.model_bottom_tenth.net) }} (t {{ "%.1f"|format(q.model_bottom_tenth.t_net or 0) }})</td><td>{{ signed(q.simple_bottom_tenth.net) }} (t {{ "%.1f"|format(q.simple_bottom_tenth.t_net or 0) }})</td></tr>
+<tr><td>All stocks minus SPY</td><td colspan="2">{{ signed(q.all_stocks.net) }} (t {{ "%.1f"|format(q.all_stocks.t_net or 0) }})</td></tr></table></div>
+<p>A t above 2 is unlikely to be luck. Delisted stocks are missing from the test, which flatters every row except the bet against.</p>
+
+<h2>How past calls turned out</h2>
+<div class="scroll"><table><tr><th>Call</th><th>Level</th><th>Promised</th><th>Came true</th><th>Cases</th><th>Days</th></tr>
+{% for r in b.levels if r.cases %}<tr><td>{{ r.side }}</td><td>{{ "%.0f"|format(r.low * 100) }}-{{ "%.0f"|format(r.high * 100) }}%</td><td>{{ pct(r.average_chance, "%.1f") }}</td>
+<td>{% if r.cases < 100 %}<span class="missing">not enough data</span>{% else %}{{ pct(r.hit_rate, "%.1f") }}{% endif %}</td><td>{{ "{:,}".format(r.cases) }}</td><td>{{ r.days }}</td></tr>
+{% else %}<tr><td colspan="6">No past call was above 55%.</td></tr>{% endfor %}</table></div>
+<p>Cases from the same day move together, so the number of days matters more than the number of cases.</p>
+{% endif %}
+
+<h2>Logged predictions since launch</h2>
+<div class="scroll"><table><tr><th>Call</th><th>Type</th><th>Promised</th><th>Came true</th><th>Scored</th><th>Days</th></tr>
+{% for r in p.record %}<tr><td>{{ r.side }}</td><td>{{ r.status|words }}</td><td>{{ pct(r.promised, "%.1f") }}</td><td>{{ pct(r.hits / r.cases, "%.1f") }}</td><td>{{ r.cases }}</td><td>{{ r.days }}</td></tr>
+{% else %}<tr><td colspan="6">None scored yet. Each is scored 20 trading days after its starting day.</td></tr>{% endfor %}</table></div>
+<p>{{ "{:,}".format(p.waiting) }} waiting for their result{% if p.overdue %}, of which {{ "{:,}".format(p.overdue) }} are due but not scored yet{% endif %}.</p>
+</body></html>

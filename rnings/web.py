@@ -13,6 +13,7 @@ from . import asof, config, predict
 from .clock import (NEW_YORK, cutoff, from_db, is_session, prague, previous_session, session_on_or_after, session_open,
                     sessions_for, to_db, utcnow)
 from .db import add_fetch, connect, insert, transaction
+from .finder import live
 from .questions import Answers
 from .sources import MANUAL
 
@@ -112,6 +113,14 @@ def create_app(cfg: config.Config | None = None, banner: str | None = None, now=
                 "jobs": jobs, "predictions": predictions, "skips": skips, "upcoming": upcoming[:100],
                 "upcoming_total": len(upcoming), "broken": predict.verify(conn), "banner": banner,
                 "error": "Enter a stock symbol such as AAPL." if error else None})
+        finally:
+            conn.close()
+
+    @app.get("/finder")
+    def finder(request: Request):
+        conn = connect(cfg.db_path)
+        try:
+            return templates.TemplateResponse(request, "finder.html", {"p": live.page(conn, now)})
         finally:
             conn.close()
 

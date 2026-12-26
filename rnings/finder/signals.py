@@ -314,6 +314,16 @@ class Market:
         df["completeness"] = df[NAMES].notna().mean(axis=1)
         return df.drop(columns="col").reset_index(drop=True)
 
+    def unknown_size(self, i: int) -> list[str]:
+        """Liquid stocks left out because no recent filing gives a share count."""
+        kept_out, today = [], self.sessions[i].date()
+        for col in np.flatnonzero(self.turnover[i] > self.cfg.finder_min_turnover):
+            n = bisect_right(self.filed_days[col], (today - timedelta(days=1)).isoformat())
+            f = self.filings[col][n - 1] if n else None
+            if f is None or f["shares"] is None or (today - _d(f["filed"])).days > STALE_DAYS:
+                kept_out.append(self.tickers[col])
+        return kept_out
+
     def forward(self, i: int, tickers: list[str], horizon: int) -> pd.DataFrame:
         """Return from the close of the next session to the close `horizon` sessions later."""
         c = [self._column[t] for t in tickers]

@@ -5,7 +5,7 @@
 {% if banner %}<div class="banner">{{ banner }}</div>{% endif %}
 {% if broken %}<div class="banner">Locked predictions were altered outside the app: {{ broken|join(", ") }}</div>{% endif %}
 <div class="top"><h1>8rnings</h1><form action="/stock"><label>Stock<input name="ticker" placeholder="AAPL" required></label><button>Open</button></form></div>
-{% if error %}<div class="banner">{{ error }}</div>{% endif %}<p>Data collection status. All times are Prague time.</p>
+{% if error %}<div class="banner">{{ error }}</div>{% endif %}<p>Data collection status. All times are Prague time. <a href="/finder">Stock Finder</a></p>
 {% macro num(v, spec="%.2f") %}{% if v is none %}<span class="missing">missing</span>{% else %}{{ spec|format(v) }}{% endif %}{% endmacro %}
 
 <h2>Locked predictions</h2>

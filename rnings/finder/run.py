@@ -68,7 +68,8 @@ def coverage(store, market, df) -> dict:
     now = df[df["i"] == df["i"].max()]
     return {"gone": gone, "signal_present": {n: float(df[n].notna().mean()) for n in signals.NAMES},
             "stocks_per_day": {str(market.sessions[i].date()): int(n) for i, n in df.groupby("i").size().iloc[::13].items()},
-            "newest_day_stocks": len(now)}
+            "newest_day_stocks": len(now),
+            "unknown_size": market.unknown_size(len(market.sessions) - 1)}
 
 
 def predict(store, conn, cfg) -> None:
