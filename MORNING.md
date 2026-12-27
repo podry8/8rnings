@@ -56,7 +56,7 @@ Feb 2021 to Oct 2026, 73 test days, 96,772 cases, all outside the training data.
 
 ## Please review
 1. **Rule 13:** a level above 55% is also hidden when its past calls were wrong at least half the time. You did not ask for this. Without it,
-   the few stocks at 55% "down" could be listed.
+   today's page would list one stock: RDW, down, 55.0%.
 2. **Rule 15:** cost of 0.10% per side.
 3. **Rule 3:** foreign companies that file 20-F are out.
 4. **Rule 6:** your email was not sent to SEC. Everything worked without it.
