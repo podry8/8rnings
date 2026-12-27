@@ -125,6 +125,8 @@ def listed(conn) -> pd.DataFrame:
         WHERE ticker IS NOT NULL AND last_report_filed IS NOT NULL ORDER BY cik""").fetchall()
     df = pd.DataFrame([dict(r) for r in rows],
                       columns=["cik", "ticker", "name", "sic", "exchange", "last_report_filed"])
+    # A dash and P marks a preferred share, a dash and UN a unit: neither is the company's stock.
+    df = df[~df["ticker"].str.contains(r"-(?:P[A-Z]?|UN)$")]
     return df[~df["sic"].isin(NOT_STOCKS)].drop_duplicates("ticker").reset_index(drop=True)
 
 

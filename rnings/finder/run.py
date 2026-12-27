@@ -1,6 +1,10 @@
 """`rnings finder <step>`: update, backtest, predict, score, or all of them."""
 import json
 import logging
+import time
+from contextlib import contextmanager
+
+from threadpoolctl import threadpool_limits
 
 from ..config import Config
 from ..db import connect
@@ -19,16 +23,15 @@ def main(cfg: Config, step: str) -> None:
     try:
         for name in STEPS if step == "all" else (step,):
             log.info("finder: %s", name)
-            globals()[name](store, conn, cfg)
+            with threadpool_limits(1):  # these small fits are ten times slower when threads compete
+                globals()[name](store, conn, cfg)
     finally:
         store.close()
         conn.close()
 
 
 def update(store, conn, cfg) -> None:
-    sec = Sec(cfg.sec_contact)
-    sec.http.gap = 60 / 480  # SEC allows 10 requests a second; this is 8
-    result = fetch.update(store, conn, cfg, sec, Finnhub(cfg.finnhub_key) if cfg.finnhub_key else None)
+    result = fetch.update(store, conn, cfg, Sec(cfg.sec_contact), Finnhub(cfg.finnhub_key) if cfg.finnhub_key else None)
     errors = result.pop("errors")
     log.info("downloaded: %s, %d problems", result, len(errors))
     for e in errors[:20]:
@@ -36,10 +39,12 @@ def update(store, conn, cfg) -> None:
 
 
 def backtest(store, conn, cfg) -> None:
-    market = Market(store, cfg)
+    with timed("reading the cache"):
+        market = Market(store, cfg)
     last = len(market.sessions) - 1
     days = model.sample_days(len(market.sessions))
-    result, df = model.evaluate(market, model.panel(market, days))
+    with timed("main test"):
+        result, df = model.evaluate(market, model.panel(market, days))
     result["other_starts"] = []
     for start in (5, 10, 15):
         r, _ = model.evaluate(market, model.panel(market, model.sample_days(len(market.sessions), start)))
@@ -51,7 +56,17 @@ def backtest(store, conn, cfg) -> None:
     trained = model.final(df, last)
     number = live.save_model(conn, market.sessions[last].date(), trained, result)
     log.info("model %d saved", number)
-    print(json.dumps({"model": trained, "backtest": result}, indent=1))
+    m, top = result["model"], result["portfolios"]["model_top_vs_all"]
+    log.info("%s: log loss %.4f against %.4f for the base rate (t %.1f); top tenth minus all stocks %+.2f%% per 20 days "
+             "after costs (t %.1f)", "EDGE" if result["edge"] else "NO PROVEN EDGE", m["log_loss"], m["base_log_loss"],
+             m["gain_t"] or 0, top["net"] * 100, top["t_net"] or 0)
+
+
+@contextmanager
+def timed(what):
+    began = time.monotonic()
+    yield
+    log.info("%s took %.0f s", what, time.monotonic() - began)
 
 
 def coverage(store, market, df) -> dict:

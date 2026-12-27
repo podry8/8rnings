@@ -120,7 +120,7 @@ def create_app(cfg: config.Config | None = None, banner: str | None = None, now=
     def finder(request: Request):
         conn = connect(cfg.db_path)
         try:
-            return templates.TemplateResponse(request, "finder.html", {"p": live.page(conn, now)})
+            return templates.TemplateResponse(request, "finder.html", {"p": live.page(conn, now), "banner": banner})
         finally:
             conn.close()
 

@@ -90,8 +90,16 @@ def test_split_does_not_look_like_dilution():
     assert {round(r["shares"]) for r in rows} == {4_000_000_000}
 
 
+def test_share_count_in_wrong_unit_is_missing():
+    f = facts()
+    name = "WeightedAverageNumberOfDilutedSharesOutstanding"
+    f[name] = [[a, b, v / (1000 if filed < "2024-01-01" else 1), filed] for a, b, v, filed in f[name]]
+    assert filed_signals(f, [])[-2]["dilution"] is None
+
+
 def test_missing_lines_stay_missing():
     f = facts()
+    f["Assets"].append(["2024-01-01", "2024-03-31", 5.0, "2024-05-10"])  # a stray figure with a start date
     del f["InventoryNet"], f["PaymentsToAcquirePropertyPlantAndEquipment"]
     last = filed_signals(f, [])[-1]
     assert last["inventory_gap"] is None and last["cash_vs_profit"] is None
@@ -128,7 +136,7 @@ def store():
         df = prices(index, rng, volume=1e7 if n else 1e3)  # T00 is too thinly traded
         cache.put(c, "prices", ticker=t, data=cache.pack_prices(df), sessions=420, source="test", fetched_at=at)
         release = to_db(datetime(2026, 11, 5, 21, 30, tzinfo=UTC))  # after the close
-        cache.put(c, "companies", cik=n + 1, ticker=t, name=f"Test {n}", sic="7372", exchange="Nasdaq",
+        cache.put(c, "companies", cik=n + 1, ticker=t, name=f"Test {n}", sic="7372" if n != 7 else None, exchange="Nasdaq",
                   releases_json=json.dumps([release]), last_report_filed="2026-11-09", full_history=1, source="test")
         cache.put(c, "facts", cik=n + 1, source="test",
                   data=cache.pack_json(facts(15, growth=n / 100, shares=1e9 if n != 2 else 1e5)))  # T02 is too small
@@ -185,6 +193,11 @@ def test_missing_signal_is_neutral_and_lowers_completeness(market):
     df.loc[0, "inventory_gap"] = np.nan
     assert scaled(df)[0, NAMES.index("inventory_gap")] == 0
     assert np.abs(scaled(df)).max() <= 0.5
+
+
+def test_unknown_industry_has_no_sector_signal(market):
+    df = market.at(419).set_index("ticker")
+    assert np.isnan(df.at["T07", "rs_sector"]) and np.isfinite(df.at["T06", "rs_sector"])
 
 
 def test_forward_starts_at_next_close(market):

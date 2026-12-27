@@ -22,6 +22,12 @@ the probability is the historical share of up gaps, labelled "experimental", or 
 
 Back up `data/8rnings.db`: missed or lost days cannot be collected later.
 
+## Stock Finder
+
+Chance that a US stock beats SPY over the next 20 trading days, at `/finder`. **The past test shows no proven edge**, see `MORNING.md`.
+
+    .venv/bin/rnings finder all     # download, score old predictions, test the model, log today's list
+
 ## Rules in the code
 
 - **Entry day:** the last trading day that closes before the report. **Reaction day:** the first that opens after it.

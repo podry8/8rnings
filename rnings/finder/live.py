@@ -20,12 +20,16 @@ def written(name: str, v: float) -> str:
     return f"{v * 100:+.1f} pts" if SIGNALS[name][1] == "points" else f"{v:+.1%}"
 
 
-def _reason(name: str, value: float, rank: float, weight: float) -> str:
-    """One signal in words: its value, where that stands, and what such values meant in the past."""
+def next_report_date(main, ticker: str, at) -> str | None:
+    row = asof.next_report(main, ticker.replace("-", "."), at)  # Finnhub writes BRK.B, SEC and Yahoo BRK-B
+    return row["report_date"] if row else None
+
+
+def _reason(name: str, value: float, rank: float) -> str:
+    """One signal in words: its value and where that stands among today's stocks."""
     share = (rank + 0.5) * 100
     place = f"higher than {share:.0f}% of stocks" if share >= 50 else f"lower than {100 - share:.0f}% of stocks"
-    good = (weight > 0) == (rank > 0)
-    return f"{SIGNALS[name][0]} {written(name, value)}, {place}. In past data this went with {'beating' if good else 'lagging'} SPY."
+    return f"{SIGNALS[name][0]} {written(name, value)}, {place}."
 
 
 def explain(row: pd.Series, x: np.ndarray, weights: np.ndarray, side: str, middle: pd.Series,
@@ -33,12 +37,12 @@ def explain(row: pd.Series, x: np.ndarray, weights: np.ndarray, side: str, middl
     """Reasons for, the biggest risk, and what would prove the call wrong."""
     push = x * weights * (1 if side == "up" else -1)
     order = [n for n in np.argsort(-push) if push[n] > 0 and np.isfinite(row[NAMES[n]])]
-    reasons = [_reason(NAMES[n], row[NAMES[n]], x[n], weights[n]) for n in order[:3]]
+    reasons = [_reason(NAMES[n], row[NAMES[n]], x[n]) for n in order[:3]]
     against = int(np.argmin(push))
     if next_report and entry.isoformat() <= next_report <= exit_.isoformat():
         risk = f"Reports earnings on {next_report}, inside the 20 days. One report can outweigh every signal here."
     elif push[against] < 0:
-        risk = "Points the other way: " + _reason(NAMES[against], row[NAMES[against]], x[against], weights[against])
+        risk = "Points the other way: " + _reason(NAMES[against], row[NAMES[against]], x[against])
     else:
         risk = "No signal points the other way; the risk is ordinary price swings."
     if swing is not None:
@@ -84,8 +88,7 @@ def log_today(main, market, now=utcnow) -> dict:
             if row["ticker"] in done:
                 continue
             c = confidence(float(chance[n]), model["levels"])
-            report = asof.next_report(main, row["ticker"], moment)
-            next_date = report["report_date"] if report else None
+            next_date = next_report_date(main, row["ticker"], moment)
             details = {
                 "name": market.info.at[row["ticker"], "name"], "market_cap": row["market_cap"], "turnover": row["turnover"],
                 "score": float(score[n]), "next_report": next_date,
@@ -147,6 +150,8 @@ def page(main, now=utcnow) -> dict:
         for side in ("up", "down"):
             mine = [r for r in rows if r["side"] == side]
             out[side] = [r for r in mine if r["status"] == "signal"][:LISTED]
+            for r in out[side]:  # a date collected after the list was logged is still worth showing
+                r["d"]["next_report"] = r["d"]["next_report"] or next_report_date(main, r["ticker"], now())
             out["counts"][side] = {s: sum(r["status"] == s for r in mine) for s in ("signal", "no_edge", "not_enough_data")}
         first = rows[0]
         out |= {"total": len(rows), "logged_at": first["logged_at"], "entry": first["entry_session"],

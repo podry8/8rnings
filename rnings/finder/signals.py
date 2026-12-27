@@ -137,7 +137,8 @@ class Known:
             for low, high in ((75, 105), (350, 380)):
                 pair = [next((v[0] * self.split_after(v[1]) for d, v in table[e].items() if low <= d <= high), None)
                         for e in (end, before)]
-                if None not in pair and pair[1] > 0 and pair[0] > 0:
+                # A 20-fold change is a filing in thousands next to one in units, not real dilution.
+                if None not in pair and min(pair) > 0 and max(pair) / min(pair) < 20:
                     return end, pair[0] / pair[1] - 1
         return None
 
@@ -189,8 +190,8 @@ def filed_signals(facts: dict, splits: list[tuple[str, float]], since: str = "20
     after.reverse()  # after[i] = product of the splits from number i on
 
     known = Known(lambda filed: after[bisect_right(days, filed)])
-    rows = sorted((filed, concept, start, end, value) for concept, items in facts.items()
-                  for start, end, value, filed in items if value is not None and filed >= end)
+    rows = sorted(((filed, concept, start, end, value) for concept, items in facts.items()
+                   for start, end, value, filed in items if value is not None and filed >= end), key=lambda r: r[0])
     out, i = [], 0
     while i < len(rows):
         filed = rows[i][0]
@@ -241,7 +242,7 @@ class Market:
         self.close, self.adj, self.turnover = (np.column_stack(list(x.values())) if x else np.empty(shape)
                                                for x in (close, adj, turnover))
         self.spy = spy["adj_close"].to_numpy()
-        self.sector = [sector_fund(self.info.at[t, "sic"]) for t in self.tickers]
+        self.sector = [sector_fund(sic if isinstance(sic := self.info.at[t, "sic"], str) else None) for t in self.tickers]
         empty = np.full(len(self.sessions), np.nan)
         self.fund = np.column_stack([funds.get(s, empty) for s in self.sector]) if close else np.empty(shape)
         self.high = pd.DataFrame(self.adj).rolling(252, min_periods=252).max().to_numpy()

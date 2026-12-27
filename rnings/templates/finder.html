@@ -1,7 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stock Finder</title>
-{% include "style.html" %}</head><body>
+{% include "style.html" %}
+<style>td.wrap{min-width:170px}.day{white-space:nowrap}</style></head><body>
+{% if banner %}<div class="banner">{{ banner }}</div>{% endif %}
 {% macro pct(v, spec="%.0f") %}{% if v is none %}<span class="missing">missing</span>{% else %}{{ spec|format(v * 100) }}%{% endif %}{% endmacro %}
 {% macro signed(v) %}{% if v is none %}<span class="missing">missing</span>{% else %}{{ "%+.2f"|format(v * 100) }}%{% endif %}{% endmacro %}
 <div class="top"><h1>Stock Finder</h1><a href="/">8rnings home</a></div>
@@ -14,17 +16,18 @@
 <p>Signals after the close of {{ p.session }}. Measured from the close of {{ p.entry }} to the close of {{ p.exit }}. Logged {{ p.logged_at|prague }} (Prague).</p>
 {% if not p.with_report_date %}<p class="missing">Next earnings dates are missing for every stock: no Finnhub data has been collected.</p>{% endif %}
 {% for side, title, verb in (("up", "Likely up", "beat"), ("down", "Likely down", "lag")) %}
-<h2>{{ title }}: top {{ p[side]|length }}</h2>
+<h2>{{ title }}{% if p[side] %}: top {{ p[side]|length }}{% endif %}</h2>
 {% set c = p.counts[side] %}
-{% if not p[side] %}<p>No stock qualifies today. Of {{ c.no_edge + c.not_enough_data + c.signal }} stocks leaning this way, {{ c.no_edge }} show no edge and {{ c.not_enough_data }} have not enough data.</p>
+{% if not p[side] %}<p>No stock qualifies today. {% if c.no_edge + c.not_enough_data %}Leaning this way: {{ "{:,}".format(c.no_edge) }} with no edge, {{ "{:,}".format(c.not_enough_data) }} with not enough data.{% else %}No stock leans this way.{% endif %}</p>
 {% else %}<div class="scroll"><table><tr><th>Stock</th><th>Chance to {{ verb }} SPY</th><th>Top reasons</th><th>Biggest risk</th><th>Next earnings</th><th>What would prove it wrong</th></tr>
 {% for r in p[side] %}<tr><td><b>{{ r.ticker }}</b><div class="small">{{ r.d.name }}</div></td>
 <td><b class="big">{{ pct(r.percent) }}</b><div class="small">Past hit rate: {{ pct(r.hit_rate) }}<br>{{ "{:,}".format(r.cases) }} cases on {{ r.case_days }} days<br>Data: {{ pct(r.completeness) }} complete</div></td>
 <td class="wrap"><ol>{% for x in r.d.reasons %}<li>{{ x }}</li>{% endfor %}</ol></td><td class="wrap">{{ r.d.risk }}</td>
-<td>{% if r.d.next_report %}{{ r.d.next_report }}{% else %}<span class="missing">missing</span>{% endif %}<div class="small">Last: {{ r.d.last_release or "missing" }}</div></td>
+<td>{% if r.d.next_report %}{{ r.d.next_report }}{% else %}<span class="missing">missing</span>{% endif %}<div class="small day">Last: {{ r.d.last_release or "missing" }}</div></td>
 <td class="wrap">{{ r.d.wrong }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% endfor %}
-<p>{{ "{:,}".format(p.total) }} stocks scored. Chances today run from {{ pct(p.range[0], "%.1f") }} to {{ pct(p.range[1], "%.1f") }}. Between 45% and 55% counts as no edge.</p>
+<p>Reasons are the signals that pushed the chance most, in the direction they pointed in past data. "Last" is the first trading day after the last results.</p>
+<p>{{ "{:,}".format(p.total) }} stocks scored. Chances today run from {{ pct(p.range[0], "%.1f") }} to {{ pct(p.range[1], "%.1f") }}. Between 45% and 55% counts as no edge, and so does a level whose past calls were wrong at least half the time.</p>
 {% else %}<p>No list logged yet. Run: rnings finder predict</p>{% endif %}
 
 <h2>Past test, {{ b.first_test }} to {{ b.last_test }}</h2>
